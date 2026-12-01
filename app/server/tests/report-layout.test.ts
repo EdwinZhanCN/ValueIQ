@@ -254,6 +254,40 @@ describe("renderEngineReport with a layout", () => {
     expect(await text(report.bytes)).toContain("Time savings · continued");
   });
 
+  it("fits every year of a supported 20-year horizon in the ledger and chart", async () => {
+    const stress = structuredClone(data);
+    stress.meta.horizon_years = 20;
+    const years = Array.from({ length: 20 }, (_, index) => index + 1);
+    for (const driver of stress.result.drivers) {
+      driver.annual = years.map((year) => ({ year, benefit: year }));
+      for (const step of driver.steps) step.by_year = years.map((year) => year);
+    }
+    const [first, year] = stress.result.cash_flows;
+    stress.result.cash_flows = [
+      first!,
+      ...years.map((number) => ({ ...year!, year: number })),
+    ];
+    const report = await renderEngineReport({
+      PDFDocument,
+      rgb,
+      fontkit,
+      fonts,
+      data: stress,
+      layout: {
+        version: 2,
+        preset: "custom",
+        sections: ["summary", "results", "charts", "audit"],
+        charts: ["hard_capacity"],
+      },
+    });
+    const t = await text(report.bytes);
+    expect(t).toContain("Years 19–20");
+    expect(t).toContain("Horizon total");
+    expect(t).toContain("Hard vs. capacity · benefit by year · continued");
+    expect(t).toContain("Year 20");
+    expect(report.charts).toEqual(["hard_capacity"]);
+  });
+
   it("consolidates missing measurement fields in the audit appendix", async () => {
     const missing = structuredClone(data);
     const plan = missing.result.measurement_plan.time_savings!;

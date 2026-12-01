@@ -498,40 +498,56 @@ export async function renderEngineReport({
   };
   /** Hard and capacity benefit per year, side by side (undiscounted cash flows). */
   const pairs = (title, rows) => {
-    const height = 72 + rows.length * 58;
-    ensure(height + 12);
-    mark("chart", y, height);
-    const top = y;
-    rect(M, top, CW, height, C.pale);
-    text(title, M + 14, top + 13, 11, bold);
-    text(
-      "Teal: hard savings · blue: capacity and avoided loss (not cash)",
-      M + 14,
-      top + 30,
-      8,
-      regular,
-      C.muted,
-    );
     const max = Math.max(
       1,
       ...rows.flatMap((r) => [r.benefits_hard, r.benefits_capacity]),
     );
-    rows.forEach((r, i) => {
-      const yy = top + 50 + i * 58;
-      text(`Year ${r.year}`, M + 14, yy, 8.5);
-      right(
-        `${money(r.benefits_hard)} hard · ${money(r.benefits_capacity)} capacity`,
-        W - M - 14,
-        yy,
-        8.5,
+    const yearsPerPage = 10;
+    for (let start = 0; start < rows.length; start += yearsPerPage) {
+      const batch = rows.slice(start, start + yearsPerPage);
+      const height = 72 + batch.length * 58;
+      ensure(height + 12);
+      mark("chart", y, height);
+      const top = y;
+      rect(M, top, CW, height, C.pale);
+      text(
+        start === 0 ? title : `${title} · continued`,
+        M + 14,
+        top + 13,
+        11,
         bold,
       );
-      rect(M + 14, yy + 17, CW - 28, 6, C.rule);
-      rect(M + 14, yy + 17, (r.benefits_hard / max) * (CW - 28), 6, C.teal);
-      rect(M + 14, yy + 27, CW - 28, 6, C.rule);
-      rect(M + 14, yy + 27, (r.benefits_capacity / max) * (CW - 28), 6, C.blue);
-    });
-    y += height + 18;
+      text(
+        "Teal: hard savings · blue: capacity and avoided loss (not cash)",
+        M + 14,
+        top + 30,
+        8,
+        regular,
+        C.muted,
+      );
+      batch.forEach((r, i) => {
+        const yy = top + 50 + i * 58;
+        text(`Year ${r.year}`, M + 14, yy, 8.5);
+        right(
+          `${money(r.benefits_hard)} hard · ${money(r.benefits_capacity)} capacity`,
+          W - M - 14,
+          yy,
+          8.5,
+          bold,
+        );
+        rect(M + 14, yy + 17, CW - 28, 6, C.rule);
+        rect(M + 14, yy + 17, (r.benefits_hard / max) * (CW - 28), 6, C.teal);
+        rect(M + 14, yy + 27, CW - 28, 6, C.rule);
+        rect(
+          M + 14,
+          yy + 27,
+          (r.benefits_capacity / max) * (CW - 28),
+          6,
+          C.blue,
+        );
+      });
+      y += height + 18;
+    }
   };
 
   const CHARTS = {
@@ -656,27 +672,38 @@ export async function renderEngineReport({
           `${label(driver.label_class)} · haircut ${pct(driver.haircut_pct)} · confidence ${ratio(driver.confidence)}`,
         );
         para(tiers(driver.tier_counts), 8.5, C.muted);
-        table(
-          [
-            "Ref",
-            "Step / formula / source",
-            ...driver.annual.map((a) => `Year ${a.year}`),
-            "Horizon total",
-          ],
-          [0.07, 0.33, 0.15, 0.15, 0.15, 0.15],
-          driver.steps.map((s) => [
-            s.ref,
-            `${s.order}. ${s.label}\n${s.formula}\nSource: ${s.source_type}; tier: ${s.evidence_tier ?? "calculated"}`,
-            ...s.by_year.map(money),
-            money(s.value),
-          ]),
-          "",
-          {
-            numericColumns: driver.annual
-              .map((_, index) => index + 2)
-              .concat(driver.annual.length + 2),
-          },
-        );
+        // Three years fit at readable currency widths. Longer horizons keep
+        // the step references and the engine's horizon total in each table.
+        for (let start = 0; start < driver.annual.length; start += 3) {
+          const years = driver.annual.slice(start, start + 3);
+          const numericColumns = Array.from(
+            { length: years.length + 1 },
+            (_, index) => index + 2,
+          );
+          table(
+            [
+              "Ref",
+              "Step / formula / source",
+              ...years.map(({ year }) => `Year ${year}`),
+              "Horizon total",
+            ],
+            [
+              0.07,
+              0.33,
+              ...numericColumns.map(() => 0.6 / numericColumns.length),
+            ],
+            driver.steps.map((s) => [
+              s.ref,
+              `${s.order}. ${s.label}\n${s.formula}\nSource: ${s.source_type}; tier: ${s.evidence_tier ?? "calculated"}`,
+              ...s.by_year.slice(start, start + years.length).map(money),
+              money(s.value),
+            ]),
+            driver.annual.length > 3
+              ? `Years ${years[0].year}–${years.at(-1).year}`
+              : "",
+            { numericColumns },
+          );
+        }
         note("What makes this vary", driver.risk_factors.join(" "));
         if (specified(driver.measured_by))
           para(`How measured: ${driver.measured_by}`);
