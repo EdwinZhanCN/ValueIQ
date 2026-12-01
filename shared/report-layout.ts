@@ -148,6 +148,13 @@ export function normalizeLayout(layout: ReportLayout): ReportLayout {
   };
 }
 
+/** A report with no selected charts skips its Charts section. */
+export function printableReportSections(layout: ReportLayout): SectionId[] {
+  return layout.sections.filter(
+    (id) => id !== "charts" || layout.charts.length > 0,
+  );
+}
+
 /** The fixed preset matching an exact layout, or custom. */
 export function layoutPreset(layout: ReportLayout): ReportPresetId {
   if (layout.version === 2) return layout.preset;

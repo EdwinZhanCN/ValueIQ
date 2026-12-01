@@ -4,6 +4,7 @@ import { getLatestResult, getRun } from "../server/output-runs.server";
 import { listRunReports } from "../server/reports.server";
 import { ReportBuilder } from "../components/output/report-builder";
 import { useProjectFlow } from "./project-layout";
+import { printableReportSections } from "../../shared/report-layout";
 import type { Route } from "./+types/projects.report";
 
 /** Step 5, Report (mock UI 07): build the report for the pinned run. */
@@ -22,7 +23,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
         createdAt: report.createdAt.toISOString(),
         preset: report.preset,
         layout: report.layout,
-        sections: report.layout.sections.length,
+        sections: printableReportSections(report.layout).length,
         charts: report.layout.charts.length,
       }))
     : [];
@@ -51,6 +52,7 @@ export default function ProjectReport({ loaderData }: Route.ComponentProps) {
     );
   return (
     <ReportBuilder
+      key={output.meta.run_id}
       output={output}
       project={{ id: project.id, name: project.name }}
       reports={reports}

@@ -5,8 +5,15 @@ import { describe, expect, it } from "vitest";
 import fixture from "../../../engine/fixtures/round1/r1-result.json";
 import { parseRunOutput } from "../../../shared/output";
 import { ReportBuilder } from "../../components/output/report-builder";
-import { parseChoices } from "../../components/output/report-choices";
-import { DEFAULT_LAYOUT } from "../../../shared/report-layout";
+import {
+  choicesFromLayout,
+  parseChoices,
+} from "../../components/output/report-choices";
+import {
+  createReportLayout,
+  DEFAULT_LAYOUT,
+  REPORT_PRESETS,
+} from "../../../shared/report-layout";
 
 describe("report builder", () => {
   it("offers section and chart choices and plain-language contents", () => {
@@ -26,6 +33,14 @@ describe("report builder", () => {
     );
 
     expect(html).toContain('type="checkbox"');
+    expect(html).toContain("Generate standard PDF");
+    expect(html).toContain("Customize report");
+    expect(html).toContain("Generate customized PDF");
+    expect(html).toContain("Reset to standard report");
+    expect(html).toMatch(
+      /<details(?![^>]*\bopen\b)[^>]*><summary[^>]*>Customize report/,
+    );
+    expect(html).toContain("9 sections · 3 charts · audit appendix included");
     expect(html).toContain("Report outline");
     expect(html).toContain("Gross → adjusted");
     expect(html).toContain("NPV by discount rate");
@@ -49,6 +64,21 @@ describe("report builder", () => {
       /<input[^>]*disabled[^>]*aria-label="Include Audit trail"/,
     );
   });
+
+  it.each(Object.values(REPORT_PRESETS))(
+    "restores the exact $preset section order and charts independently of the draft",
+    (preset) => {
+      const choices = choicesFromLayout(preset);
+      expect(
+        createReportLayout(
+          choices.sections
+            .filter((section) => section.on)
+            .map((section) => section.id),
+          choices.charts,
+        ),
+      ).toEqual(preset);
+    },
+  );
 
   it("restores required sections from an older browser draft", () => {
     const choices = parseChoices(

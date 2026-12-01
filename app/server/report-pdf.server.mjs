@@ -12,6 +12,7 @@ import {
   DEFAULT_LAYOUT,
   REPORT_SECTIONS,
   normalizeLayout,
+  printableReportSections,
 } from "../../shared/report-layout.ts";
 
 export async function renderEngineReport({
@@ -933,9 +934,7 @@ export async function renderEngineReport({
     );
   else if (decision)
     note("Decision line", decision.replace("Decision line: ", ""));
-  const shown = plan.sections.filter(
-    (id) => !(id === "charts" && plan.charts.length === 0),
-  );
+  const shown = printableReportSections(plan);
   let previousLayer = null;
   shown.forEach((id, index) => {
     const title = REPORT_SECTIONS.find((s) => s.id === id).pdfTitle;

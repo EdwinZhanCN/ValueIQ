@@ -19,6 +19,7 @@ import {
   REPORT_SECTIONS,
   REQUIRED_REPORT_SECTIONS,
   type ChartId,
+  type ReportLayout,
   type SectionId,
 } from "../../../shared/report-layout";
 
@@ -27,13 +28,19 @@ export type ReportChoices = {
   sections: { id: SectionId; on: boolean }[];
 };
 
-export const DEFAULT_CHOICES: ReportChoices = {
-  charts: [...DEFAULT_LAYOUT.charts],
-  sections: REPORT_SECTIONS.map((section) => ({
-    id: section.id,
-    on: DEFAULT_LAYOUT.sections.includes(section.id),
-  })),
-};
+export function choicesFromLayout(layout: ReportLayout): ReportChoices {
+  return {
+    charts: [...layout.charts],
+    sections: [
+      ...layout.sections.map((id) => ({ id, on: true })),
+      ...REPORT_SECTIONS.filter(({ id }) => !layout.sections.includes(id)).map(
+        ({ id }) => ({ id, on: false }),
+      ),
+    ],
+  };
+}
+
+export const DEFAULT_CHOICES = choicesFromLayout(DEFAULT_LAYOUT);
 
 const chartIds = new Set<string>(REPORT_CHARTS.map((chart) => chart.id));
 const sectionIds = new Set<string>(REPORT_SECTIONS.map((s) => s.id));
@@ -104,5 +111,13 @@ export function useReportChoices(key: string) {
       })),
     [update],
   );
-  return { choices, update, toggleChart };
+  const reset = () => {
+    setChoices(DEFAULT_CHOICES);
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Reset remains available with browser storage disabled.
+    }
+  };
+  return { choices, update, toggleChart, reset };
 }

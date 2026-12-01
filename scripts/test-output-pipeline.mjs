@@ -340,8 +340,14 @@ assert.deepEqual(
 const listed = await (
   await call(`/projects/${project}/report?run=${run}`)
 ).text();
+assert(listed.includes("Generate standard PDF"));
+assert(listed.includes("Customize report"));
+assert(listed.includes("Previous reports (1)"));
+assert(listed.includes("Assessment run"));
 assert(listed.includes("· 9 sections, 3 charts"), "Saved list lacks counts");
 assert(listed.includes("· 8 sections, 2 charts"));
+const savedPage = await (await call(custom.headers.get("location"))).text();
+assert(savedPage.includes("Custom report PDF saved."));
 assert.deepEqual(
   Buffer.from(await (await call(reportPath)).arrayBuffer()),
   pdf,
