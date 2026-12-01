@@ -61,6 +61,12 @@ export type ReportCover = {
   preparedBy?: string;
 };
 
+export const REPORT_COVER_FIELDS = [
+  { id: "title", label: "Report title" },
+  { id: "preparedFor", label: "Prepared for" },
+  { id: "preparedBy", label: "Prepared by" },
+] as const satisfies readonly { id: keyof ReportCover; label: string }[];
+
 /** Historical rows stored before layouts were versioned. */
 export type ReportLayoutV1 = {
   version: 1;
@@ -218,10 +224,11 @@ function coverField(
   raw: string | null,
   label: string,
 ): { ok: true; value?: string } | { ok: false; error: string } {
-  if (raw === null || raw.trim() === "") return { ok: true };
-  const value = raw.trim();
-  if (/\p{Cc}/u.test(value))
+  if (raw === null) return { ok: true };
+  if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(raw))
     return { ok: false, error: `${label} contains a control character.` };
+  const value = raw.trim();
+  if (!value) return { ok: true };
   if (Array.from(value).length > MAX_REPORT_COVER_FIELD_LENGTH)
     return {
       ok: false,
@@ -240,20 +247,17 @@ export type ReportLayoutFields = {
   preparedBy?: string | null;
 };
 
-function parsedCover(
-  input: ReportLayoutFields,
-): { ok: true; cover?: ReportCover } | { ok: false; error: string } {
-  const title = coverField(input.title ?? null, "Report title");
-  if (!title.ok) return title;
-  const preparedFor = coverField(input.preparedFor ?? null, "Prepared for");
-  if (!preparedFor.ok) return preparedFor;
-  const preparedBy = coverField(input.preparedBy ?? null, "Prepared by");
-  if (!preparedBy.ok) return preparedBy;
-  const cover: ReportCover = {
-    ...(title.value ? { title: title.value } : {}),
-    ...(preparedFor.value ? { preparedFor: preparedFor.value } : {}),
-    ...(preparedBy.value ? { preparedBy: preparedBy.value } : {}),
-  };
+export function parseReportCover(
+  input: Partial<Record<keyof ReportCover, string | null>>,
+):
+  | { ok: true; cover?: ReportCover }
+  | { ok: false; field: keyof ReportCover; error: string } {
+  const cover: ReportCover = {};
+  for (const { id, label } of REPORT_COVER_FIELDS) {
+    const field = coverField(input[id] ?? null, label);
+    if (!field.ok) return { ...field, field: id };
+    if (field.value) cover[id] = field.value;
+  }
   return Object.keys(cover).length ? { ok: true, cover } : { ok: true };
 }
 
@@ -325,8 +329,8 @@ export function parseReportLayout(
       error: "Cover fields require report layout version 2.",
     };
 
-  const cover = parsedCover(input);
-  if (!cover.ok) return cover;
+  const cover = parseReportCover(input);
+  if (!cover.ok) return { ok: false, error: cover.error };
 
   if (
     version === null &&

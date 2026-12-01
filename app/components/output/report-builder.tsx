@@ -10,10 +10,14 @@ import {
 import type { ResultOutput } from "../../../shared/output";
 import {
   DEFAULT_LAYOUT,
+  MAX_REPORT_COVER_FIELD_LENGTH,
+  REPORT_COVER_FIELDS,
   REPORT_PRESETS,
   createReportLayout,
+  parseReportCover,
   printableReportSections,
   type ChartId,
+  type ReportCover,
   type ReportLayout,
   type ReportLayoutV2,
   type ReportPresetId,
@@ -435,11 +439,13 @@ function Preview({
   project,
   sections,
   charts,
+  cover,
 }: {
   output: ResultOutput;
   project: { name: string };
   sections: SectionId[];
   charts: ChartId[];
+  cover?: ReportCover;
 }) {
   const { result, meta } = output;
   const confirm = detailsToConfirm(output);
@@ -635,8 +641,20 @@ function Preview({
       className="flex min-w-0 flex-[4_1_32rem] flex-col gap-7 rounded-2xl border bg-card p-5 sm:p-8"
     >
       <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h2 className="text-[22px]">{project.name}</h2>
+        <div className="flex min-w-0 flex-col gap-1 wrap-anywhere">
+          <h2 className="text-[22px]">{cover?.title ?? project.name}</h2>
+          {cover?.title && (
+            <p className="output-muted">Project · {project.name}</p>
+          )}
+          {REPORT_COVER_FIELDS.filter(
+            ({ id }) => id !== "title" && cover?.[id],
+          ).map(({ id, label }) => (
+            <p key={id} className="text-sm">
+              <span className="font-medium">{label}</span>
+              {" · "}
+              {cover?.[id]}
+            </p>
+          ))}
           <p className="output-muted">
             {meta.label} · {meta.currency} · {percent(meta.discount_rate_pct)}{" "}
             discount rate
@@ -670,6 +688,11 @@ function GenerateReport({
     <form method="post" action={action} onSubmit={onGenerate}>
       <input type="hidden" name="version" value={layout.version} />
       <input type="hidden" name="preset" value={layout.preset} />
+      {REPORT_COVER_FIELDS.filter(({ id }) => layout.cover?.[id]).map(
+        ({ id }) => (
+          <input key={id} type="hidden" name={id} value={layout.cover?.[id]} />
+        ),
+      )}
       {layout.preset === "custom" && (
         <>
           <input
@@ -794,8 +817,13 @@ export function ReportBuilder({
     intakeLink: (input) => inputStepHref(project.id, input),
   };
   const reviewHref = navigation.resultLink();
+  const [latest, ...previous] = reports;
   const { choices, update, toggleChart, reset } = useReportChoices(
     choicesKey(project.id, runId),
+    latest,
+  );
+  const [coverDraft, setCoverDraft] = useState<ReportCover>(() =>
+    latest?.layout.version === 2 ? (latest.layout.cover ?? {}) : {},
   );
   const [customizing, setCustomizing] = useState(false);
   const [pending, setPending] = useState<"standard" | "custom" | null>(null);
@@ -814,16 +842,17 @@ export function ReportBuilder({
     moveFocus.current = null;
   }, [choices.sections]);
 
+  const cover = parseReportCover(coverDraft);
   const layout = createReportLayout(
     choices.sections
       .filter((section) => section.on)
       .map((section) => section.id),
     choices.charts,
+    cover.ok ? cover.cover : undefined,
   );
   const sections = printableReportSections(layout);
   const preview = customizing ? layout : DEFAULT_LAYOUT;
   const fresh = reports.find((report) => report.id === savedReport);
-  const [latest, ...previous] = reports;
   const standardPdf =
     latest?.preset === "standard" &&
     (latest.layout.version === 1 || !latest.layout.cover)
@@ -974,11 +1003,66 @@ export function ReportBuilder({
                 onClick={() => {
                   setMoveStatus("");
                   reset();
+                  setCoverDraft({});
                 }}
               >
                 Reset to standard report
               </button>
             </div>
+            <fieldset className="space-y-2 rounded-xl border p-3 sm:p-4">
+              <legend className="px-1 text-sm font-medium">
+                Cover details (optional)
+              </legend>
+              <p
+                id="report-cover-help"
+                className="text-xs text-muted-foreground"
+              >
+                Use up to {MAX_REPORT_COVER_FIELD_LENGTH} characters per field.
+                A blank title uses the project name.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {REPORT_COVER_FIELDS.map(({ id, label }) => {
+                  const error =
+                    !cover.ok && cover.field === id ? cover.error : undefined;
+                  return (
+                    <label
+                      key={id}
+                      className={cn(
+                        "flex min-w-0 flex-col gap-1 text-sm",
+                        id === "title" && "sm:col-span-2",
+                      )}
+                    >
+                      {label}
+                      <input
+                        id={`report-cover-${id}`}
+                        type="text"
+                        value={coverDraft[id] ?? ""}
+                        onChange={(event) => {
+                          const value = event.currentTarget.value;
+                          setCoverDraft((draft) => ({ ...draft, [id]: value }));
+                        }}
+                        aria-invalid={error ? true : undefined}
+                        aria-describedby={
+                          error
+                            ? `report-cover-${id}-error`
+                            : "report-cover-help"
+                        }
+                        className="min-h-10 rounded-lg border bg-background px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring aria-invalid:border-destructive"
+                      />
+                      {error && (
+                        <span
+                          role="alert"
+                          id={`report-cover-${id}-error`}
+                          className="text-xs text-destructive"
+                        >
+                          {error}
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
             <div className="space-y-2">
               <p className="text-sm text-muted-foreground">
                 Choose sections and charts, then use the arrows to set the PDF
@@ -1083,7 +1167,7 @@ export function ReportBuilder({
               <GenerateReport
                 action={action}
                 layout={layout}
-                busy={pending !== null}
+                busy={pending !== null || !cover.ok}
                 pending={pending === "custom"}
                 onGenerate={() => setPending("custom")}
                 custom
@@ -1141,6 +1225,7 @@ export function ReportBuilder({
           project={project}
           sections={printableReportSections(preview)}
           charts={preview.charts}
+          cover={preview.cover}
         />
       </div>
     </OutputContext.Provider>

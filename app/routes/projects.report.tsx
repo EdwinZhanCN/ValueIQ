@@ -52,7 +52,7 @@ export default function ProjectReport({ loaderData }: Route.ComponentProps) {
     );
   return (
     <ReportBuilder
-      key={output.meta.run_id}
+      key={`${output.meta.run_id}:${reports[0]?.id ?? ""}`}
       output={output}
       project={{ id: project.id, name: project.name }}
       reports={reports}

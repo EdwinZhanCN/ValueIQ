@@ -285,6 +285,9 @@ const custom = await call(`/projects/${project}/runs/${run}/reports`, {
       "audit",
     ]),
     charts: JSON.stringify(["npv_adoption", "driver_mix"]),
+    title: "  Third Floor <Review> & Plan  ",
+    preparedFor: "Investment committee",
+    preparedBy: "Finance team",
   }),
 });
 assert.equal(custom.status, 302, await custom.text());
@@ -309,6 +312,10 @@ assert.deepEqual(headings(customText), [
 ]);
 assert.deepEqual(chartsIn(customText), ["Driver mix", "NPV by adoption"]);
 assert(customText.includes("$127,956.73"), "Custom layout changed the NPV");
+assert(customText.includes("Third Floor <Review> & Plan"));
+assert(customText.includes("Prepared for · Investment committee"));
+assert(customText.includes("Prepared by · Finance team"));
+assert(!defaultText.includes("Third Floor <Review> & Plan"));
 const idsBefore = await reportIds();
 for (const fields of [
   { sections: '["summary","bogus"]', charts: "[]" },
@@ -318,6 +325,7 @@ for (const fields of [
   { sections: "summary", charts: "[]" },
   { version: "3", preset: "standard" },
   { version: "2", preset: "unknown" },
+  { version: "2", preset: "executive", preparedBy: "Finance\nteam" },
   {
     version: "2",
     preset: "custom",
@@ -346,6 +354,15 @@ assert(listed.includes("Previous reports (1)"));
 assert(listed.includes("Assessment run"));
 assert(listed.includes("· 9 sections, 3 charts"), "Saved list lacks counts");
 assert(listed.includes("· 8 sections, 2 charts"));
+assert.match(
+  listed,
+  /id="report-cover-title"[^>]*value="Third Floor &lt;Review&gt; &amp; Plan"/,
+);
+assert.match(
+  listed,
+  /id="report-cover-preparedFor"[^>]*value="Investment committee"/,
+);
+assert(!listed.includes("Third Floor <Review> & Plan"));
 const savedPage = await (await call(custom.headers.get("location"))).text();
 assert(savedPage.includes("Custom report PDF saved."));
 assert.deepEqual(

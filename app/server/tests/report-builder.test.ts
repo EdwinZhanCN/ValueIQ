@@ -102,4 +102,23 @@ describe("report builder", () => {
       false,
     );
   });
+
+  it("prefers the newest saved layout to a stale draft", () => {
+    const saved = choicesFromLayout(REPORT_PRESETS.executive);
+    const draft = choicesFromLayout(REPORT_PRESETS.financial);
+    const raw = JSON.stringify({ baseReport: "older-report", choices: draft });
+    expect(parseChoices(raw, "newest-report", saved)).toEqual(saved);
+    expect(parseChoices(raw, "older-report", saved)).toEqual(draft);
+  });
+
+  it("adds required sections when creating a new copy of a legacy report", () => {
+    const choices = choicesFromLayout({
+      version: 1,
+      sections: ["risks"],
+      charts: [],
+    });
+    expect(choices.sections.filter(({ on }) => on).map(({ id }) => id)).toEqual(
+      ["summary", "risks", "audit"],
+    );
+  });
 });

@@ -299,6 +299,34 @@ describe("renderEngineReport with a layout", () => {
     expect(t).toContain("committee ?");
   });
 
+  it("prints cover details as literal text alongside the project identity", async () => {
+    const report = await renderEngineReport({
+      PDFDocument,
+      rgb,
+      fontkit,
+      fonts,
+      data,
+      projectName: "Golden Gate",
+      layout: {
+        version: 2,
+        preset: "custom",
+        sections: ["summary", "audit"],
+        charts: [],
+        cover: {
+          title: "Third Floor <Review> & Plan",
+          preparedFor: "Investment committee",
+          preparedBy: "A".repeat(120),
+        },
+      },
+    });
+    const t = await text(report.bytes);
+    expect(t).toContain("Third Floor <Review> & Plan");
+    expect(t).toContain("Project · Golden Gate");
+    expect(t).toContain("Prepared for · Investment committee");
+    expect(t.replace(/\s/g, "")).toContain("A".repeat(120));
+    expect(t).toContain("$127,956.73");
+  });
+
   it("prints only the chosen sections, numbered in their order", async () => {
     const report = await renderEngineReport({
       PDFDocument,

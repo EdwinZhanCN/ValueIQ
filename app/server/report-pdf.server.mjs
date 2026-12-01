@@ -10,6 +10,7 @@
  */
 import {
   DEFAULT_LAYOUT,
+  REPORT_COVER_FIELDS,
   REPORT_SECTIONS,
   normalizeLayout,
   printableReportSections,
@@ -31,6 +32,8 @@ export async function renderEngineReport({
     );
   }
   const { meta, result } = data;
+  const cover = plan.version === 2 ? plan.cover : undefined;
+  const title = cover?.title ?? projectName;
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   const regular = await doc.embedFont(fonts.regular, { subset: true });
@@ -40,13 +43,13 @@ export async function renderEngineReport({
     [bold, new Set(bold.getCharacterSet())],
   ]);
   const fontSafe = (value, font) =>
-    [...String(value)]
+    [...String(value).normalize("NFC")]
       .map((character) =>
         glyphs.get(font).has(character.codePointAt(0)) ? character : "?",
       )
       .join("");
   doc.setTitle(
-    `${projectName} · ValueIQ pre-funding report${meta.mode === "stub" ? " · STUB" : ""}`,
+    `${title} · ValueIQ pre-funding report${meta.mode === "stub" ? " · STUB" : ""}`,
   );
   doc.setAuthor("ValueIQ");
   const C = {
@@ -110,8 +113,7 @@ export async function renderEngineReport({
       .replace(/^./, (character) => character.toUpperCase());
   const specified = (value) =>
     !String(value).trim().toLowerCase().startsWith("not specified");
-  const text = (s, x, top, size = 9, font = regular, color = C.ink) => {
-    const value = plainLanguage(s);
+  const drawText = (value, x, top, size, font, color) => {
     if (
       [...value].some(
         (character) => !glyphs.get(font).has(character.codePointAt(0)),
@@ -120,6 +122,8 @@ export async function renderEngineReport({
       throw new Error("Report font does not support the supplied text");
     page.drawText(value, { x, y: H - top - size, size, font, color });
   };
+  const text = (s, x, top, size = 9, font = regular, color = C.ink) =>
+    drawText(plainLanguage(s), x, top, size, font, color);
   const right = (s, x, top, size = 9, font = regular, color = C.ink) =>
     text(
       s,
@@ -149,10 +153,10 @@ export async function renderEngineReport({
       ...details,
     });
   };
-  const wrap = (value, width, size = 9, font = regular) => {
+  const wrapLines = (value, width, size = 9, font = regular) => {
     const lines = [];
     let current = "";
-    for (const word of plainLanguage(value).replaceAll("−", "-").split(/\s+/)) {
+    for (const word of value.split(/\s+/)) {
       const candidate = current ? `${current} ${word}` : word;
       if (font.widthOfTextAtSize(candidate, size) <= width) {
         current = candidate;
@@ -171,6 +175,8 @@ export async function renderEngineReport({
     lines.push(current);
     return lines;
   };
+  const wrap = (value, width, size = 9, font = regular) =>
+    wrapLines(plainLanguage(value).replaceAll("−", "-"), width, size, font);
   const ellipsize = (value, width, size = 7, font = regular) => {
     const source = plainLanguage(value);
     if (font.widthOfTextAtSize(source, size) <= width) return source;
@@ -899,12 +905,21 @@ export async function renderEngineReport({
   newPage("Report");
   text("PROJECT VALUE REPORT", M, y, 10, bold, C.teal);
   y += 28;
-  const projectTitle = fontSafe(projectName, bold);
-  const projectTitleLines = wrap(projectTitle, CW, 26, bold);
-  projectTitleLines.forEach((title, index) =>
-    text(title, M, y + index * 34, 26, bold),
-  );
-  y += projectTitleLines.length * 34 + 10;
+  const coverLine = (value, size, font, color, lineHeight) => {
+    const lines = wrapLines(fontSafe(value, font), CW, size, font);
+    ensure(lines.length * lineHeight);
+    lines.forEach((line, index) =>
+      drawText(line, M, y + index * lineHeight, size, font, color),
+    );
+    y += lines.length * lineHeight;
+  };
+  coverLine(title, 26, bold, C.ink, 34);
+  if (cover?.title)
+    coverLine(`Project · ${projectName}`, 10, regular, C.muted, 15);
+  for (const { id, label } of REPORT_COVER_FIELDS)
+    if (id !== "title" && cover?.[id])
+      coverLine(`${label} · ${cover[id]}`, 10, regular, C.ink, 15);
+  y += 10;
   note(
     meta.mode === "stub"
       ? "STUB · sample assessment data"
