@@ -254,6 +254,29 @@ describe("renderEngineReport with a layout", () => {
     expect(await text(report.bytes)).toContain("Time savings · continued");
   });
 
+  it("plots available capacity-inclusive sensitivity when hard NPV is unavailable", async () => {
+    const capacityOnly = structuredClone(data);
+    for (const point of capacityOnly.result.sensitivity.discount_rate)
+      point.npv_hard = null;
+    const report = await renderEngineReport({
+      PDFDocument,
+      rgb,
+      fontkit,
+      fonts,
+      data: capacityOnly,
+      layout: {
+        version: 2,
+        preset: "custom",
+        sections: ["summary", "charts", "audit"],
+        charts: ["npv_discount"],
+      },
+    });
+    const t = await text(report.bytes);
+    expect(t).toContain("Blue: capacity-inclusive");
+    expect(t).not.toContain("No data points were supplied");
+    expect(t).not.toContain("Teal: hard savings");
+  });
+
   it("fits every year of a supported 20-year horizon in the ledger and chart", async () => {
     const stress = structuredClone(data);
     stress.meta.horizon_years = 20;

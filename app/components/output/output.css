@@ -480,13 +480,13 @@
   stroke: var(--border);
   stroke-width: 1;
 }
-.output-series-hard polyline {
+.output-series-hard path {
   stroke: var(--chart-1);
 }
 .output-series-hard circle {
   fill: var(--chart-1);
 }
-.output-series-capacity polyline {
+.output-series-capacity path {
   stroke: var(--chart-3);
 }
 .output-series-capacity circle {

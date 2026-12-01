@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import fixture from "../../../engine/fixtures/round1/r1-result.json";
 import { parseRunOutput } from "../../../shared/output";
 import { ReportBuilder } from "../../components/output/report-builder";
+import { SensitivityChart } from "../../components/output/charts";
 import {
   choicesFromLayout,
   parseChoices,
@@ -16,6 +17,21 @@ import {
 } from "../../../shared/report-layout";
 
 describe("report builder", () => {
+  it("plots capacity-inclusive sensitivity without a hard-savings series", () => {
+    const html = renderToStaticMarkup(
+      createElement(SensitivityChart, {
+        axisLabel: "Discount rate (%)",
+        points: [
+          { x: 5, npv_hard: null, npv_capacity_inclusive: 1000 },
+          { x: 10, npv_hard: null, npv_capacity_inclusive: 700 },
+        ],
+      }),
+    );
+    expect(html).toContain('class="output-series-capacity"');
+    expect(html).not.toContain('class="output-series-hard"');
+    expect(html.match(/<circle/g)).toHaveLength(2);
+  });
+
   it("offers section and chart choices and plain-language contents", () => {
     const output = parseRunOutput(fixture);
     if (output.kind !== "result") throw new Error("Expected result fixture");

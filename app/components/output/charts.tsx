@@ -135,24 +135,23 @@ export function SensitivityChart({
   title?: string;
 } & ChartSlot) {
   const id = useId();
-  const valid = points.flatMap((point) =>
-    point.npv_hard === null || point.npv_capacity_inclusive === null
-      ? []
-      : [
-          {
-            ...point,
-            npv_hard: point.npv_hard,
-            npv_capacity_inclusive: point.npv_capacity_inclusive,
-          },
-        ],
+  const series = [
+    { key: "npv_hard", css: "hard", label: "Hard savings" },
+    {
+      key: "npv_capacity_inclusive",
+      css: "capacity",
+      label: "Capacity-inclusive",
+    },
+  ] as const;
+  const available = series.filter(({ key }) =>
+    points.some((point) => point[key] !== null),
   );
-  const values = valid.flatMap((point) => [
-    point.npv_hard,
-    point.npv_capacity_inclusive,
-  ]);
+  const values = points
+    .flatMap((point) => [point.npv_hard, point.npv_capacity_inclusive])
+    .filter((value) => value !== null);
   const min = Math.min(0, ...values),
     max = Math.max(1, ...values);
-  const xs = valid.map((point) => point.x),
+  const xs = points.map((point) => point.x),
     xmin = Math.min(...xs),
     xmax = Math.max(...xs);
   const x = (value: number) =>
@@ -160,70 +159,73 @@ export function SensitivityChart({
   const y = (value: number) => 235 - ((value - min) / (max - min)) * 190;
   return (
     <Chart title={title} description={axisLabel} action={action}>
-      <svg
-        viewBox="0 0 780 290"
-        role="img"
-        aria-labelledby={`${id}-title ${id}-desc`}
-        className="output-line-chart"
-      >
-        <title id={`${id}-title`}>Hard and capacity-inclusive NPV</title>
-        <desc id={`${id}-desc`}>
-          Two series from the supplied engine sensitivity data. Exact values are
-          in the table below.
-        </desc>
-        {[min, 0, max].map((tick, index) => (
-          <g key={index}>
-            <line
-              x1="100"
-              x2="730"
-              y1={y(tick)}
-              y2={y(tick)}
-              className="output-grid-line"
-            />
-            <text x="90" y={y(tick) + 4} textAnchor="end">
-              {money(tick, currency)}
+      {available.length === 0 ? (
+        <p className="output-muted">No sensitivity values are available.</p>
+      ) : (
+        <svg
+          viewBox="0 0 780 290"
+          role="img"
+          aria-labelledby={`${id}-title ${id}-desc`}
+          className="output-line-chart"
+        >
+          <title id={`${id}-title`}>NPV sensitivity</title>
+          <desc id={`${id}-desc`}>
+            {available.map(({ label }) => label).join(" and ")} NPV. Exact
+            values are in the table below.
+          </desc>
+          {[min, 0, max].map((tick, index) => (
+            <g key={index}>
+              <line
+                x1="100"
+                x2="730"
+                y1={y(tick)}
+                y2={y(tick)}
+                className="output-grid-line"
+              />
+              <text x="90" y={y(tick) + 4} textAnchor="end">
+                {money(tick, currency)}
+              </text>
+            </g>
+          ))}
+          {available.map(({ key, css, label }) => (
+            <g key={key} className={`output-series-${css}`}>
+              <path
+                fill="none"
+                strokeWidth="3"
+                d={points
+                  .map(({ x: at, [key]: value }, index) =>
+                    value === null
+                      ? ""
+                      : `${points[index - 1]?.[key] != null ? "L" : "M"}${x(at)},${y(value)}`,
+                  )
+                  .join(" ")}
+              />
+              {points.map(({ x: at, [key]: value }) =>
+                value === null ? null : (
+                  <circle key={at} cx={x(at)} cy={y(value)} r="4">
+                    <title>{`${axisLabel}: ${at}; ${label} NPV: ${money(value, currency)}`}</title>
+                  </circle>
+                ),
+              )}
+            </g>
+          ))}
+          {points.map((point) => (
+            <text key={point.x} x={x(point.x)} y="263" textAnchor="middle">
+              {point.x}
             </text>
-          </g>
-        ))}
-        {(["npv_hard", "npv_capacity_inclusive"] as const).map((key) => (
-          <g
-            key={key}
-            className={
-              key === "npv_hard"
-                ? "output-series-hard"
-                : "output-series-capacity"
-            }
-          >
-            <polyline
-              fill="none"
-              strokeWidth="3"
-              points={valid
-                .map((point) => `${x(point.x)},${y(point[key])}`)
-                .join(" ")}
-            />
-            {valid.map((point) => (
-              <circle key={point.x} cx={x(point.x)} cy={y(point[key])} r="4">
-                <title>{`${axisLabel}: ${point.x}; ${key === "npv_hard" ? "Hard" : "Capacity-inclusive"} NPV: ${money(point[key], currency)}`}</title>
-              </circle>
-            ))}
-          </g>
-        ))}
-        {valid.map((point) => (
-          <text key={point.x} x={x(point.x)} y="263" textAnchor="middle">
-            {point.x}
-          </text>
-        ))}
-      </svg>
-      <div className="output-legend">
-        <span>
-          <i className="output-dot-hard" />
-          Hard savings
-        </span>
-        <span>
-          <i className="output-dot-capacity" />
-          Capacity-inclusive
-        </span>
-      </div>
+          ))}
+        </svg>
+      )}
+      {available.length > 0 && (
+        <div className="output-legend">
+          {available.map(({ key, css, label }) => (
+            <span key={key}>
+              <i className={`output-dot-${css}`} />
+              {label}
+            </span>
+          ))}
+        </div>
+      )}
       <details className="output-details">
         <summary>
           Chart inputs <ChevronDown size={14} aria-hidden="true" />

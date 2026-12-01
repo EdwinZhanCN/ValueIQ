@@ -432,25 +432,18 @@ export async function renderEngineReport({
     y += height + 6;
   };
   /** A line chart of the engine's sensitivity points (hard and capacity-inclusive). */
-  const lines = (title, all, axisLabel) => {
-    const points = all.filter(
-      (p) => p.npv_hard !== null && p.npv_capacity_inclusive !== null,
-    );
+  const lines = (title, points, axisLabel) => {
+    const series = [
+      ["npv_hard", C.teal, "Teal: hard savings"],
+      ["npv_capacity_inclusive", C.blue, "Blue: capacity-inclusive"],
+    ].filter(([key]) => points.some((point) => point[key] !== null));
     const height = 220;
     ensure(height + 14);
     mark("chart", y, height);
     const top = y;
     rect(M, top, CW, height, C.pale);
     text(title, M + 14, top + 13, 11, bold);
-    text(
-      "Teal: hard savings · blue: capacity-inclusive",
-      M + 14,
-      top + 33,
-      8,
-      regular,
-      C.muted,
-    );
-    if (points.length === 0) {
+    if (series.length === 0) {
       text(
         "No data points were supplied.",
         M + 14,
@@ -462,23 +455,33 @@ export async function renderEngineReport({
       y += height + 17;
       return;
     }
-    const values = points.flatMap((p) => [
-      p.npv_hard,
-      p.npv_capacity_inclusive,
-    ]);
+    text(
+      series.map(([, , label]) => label).join(" · "),
+      M + 14,
+      top + 33,
+      8,
+      regular,
+      C.muted,
+    );
+    const values = points
+      .flatMap((p) => [p.npv_hard, p.npv_capacity_inclusive])
+      .filter((value) => value !== null);
     const lo = Math.min(0, ...values),
       hi = Math.max(1, ...values);
-    const px = (i) => M + 90 + (i * (CW - 125)) / (points.length - 1 || 1),
+    const xs = points.map((p) => p.x);
+    const xmin = Math.min(...xs),
+      xmax = Math.max(...xs);
+    const px = (x) => M + 90 + ((x - xmin) * (CW - 125)) / (xmax - xmin || 1),
       py = (v) => top + 176 - ((v - lo) / (hi - lo)) * 114;
     line(M + 90, py(0), W - M - 25, py(0));
-    for (const [key, color] of [
-      ["npv_hard", C.teal],
-      ["npv_capacity_inclusive", C.blue],
-    ])
+    for (const [key, color] of series)
       points.forEach((p, i) => {
-        if (i)
-          line(px(i - 1), py(points[i - 1][key]), px(i), py(p[key]), color, 2);
-        page.drawCircle({ x: px(i), y: H - py(p[key]), size: 2.8, color });
+        const value = p[key];
+        if (value === null) return;
+        const previous = points[i - 1];
+        if (previous && previous[key] !== null)
+          line(px(previous.x), py(previous[key]), px(p.x), py(value), color, 2);
+        page.drawCircle({ x: px(p.x), y: H - py(value), size: 2.8, color });
       });
     // Zero is labelled only where it does not collide with the end labels.
     [lo, 0, hi]
@@ -490,8 +493,8 @@ export async function renderEngineReport({
       .forEach((v) =>
         right(money(v), M + 82, py(v) - 4, 7.5, regular, C.muted),
       );
-    points.forEach((p, i) =>
-      text(String(p.x), px(i) - 5, top + 189, 8, regular, C.muted),
+    points.forEach((p) =>
+      text(String(p.x), px(p.x) - 5, top + 189, 8, regular, C.muted),
     );
     text(axisLabel, M + 90, top + 203, 7.5, regular, C.muted);
     y += height + 17;
@@ -885,7 +888,7 @@ export async function renderEngineReport({
           ["Formula", meta.formula_version],
           ["Settings", meta.settings_version],
           ["Generated", meta.generated_at],
-          ["Evidence tiers", tiers(meta.tier_counts)],
+          ["Evidence levels", tiers(meta.tier_counts)],
           [
             "Narrative references",
             "References such as A4, B3 and D1–D3 refer to the step and cost tables in this report.",
