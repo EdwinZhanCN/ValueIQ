@@ -272,6 +272,8 @@ const reportIds = async () =>
 const custom = await call(`/projects/${project}/runs/${run}/reports`, {
   method: "POST",
   body: new URLSearchParams({
+    version: "2",
+    preset: "custom",
     sections: JSON.stringify([
       "summary",
       "risks",
@@ -280,8 +282,12 @@ const custom = await call(`/projects/${project}/runs/${run}/reports`, {
       "scenarios",
       "assumptions",
       "unquantified",
+      "audit",
     ]),
     charts: JSON.stringify(["npv_adoption", "driver_mix"]),
+    title: "  Third Floor <Review> & Plan  ",
+    preparedFor: "Investment committee",
+    preparedBy: "Finance team",
   }),
 });
 assert.equal(custom.status, 302, await custom.text());
@@ -302,22 +308,37 @@ assert.deepEqual(headings(customText), [
   "05 Scenarios and sensitivity",
   "06 Context and assumptions",
   "07 Unquantified benefits and flexibility",
+  "08 Appendix and audit trail",
 ]);
 assert.deepEqual(chartsIn(customText), ["Driver mix", "NPV by adoption"]);
 assert(customText.includes("$127,956.73"), "Custom layout changed the NPV");
+assert(customText.includes("Third Floor <Review> & Plan"));
+assert(customText.includes("Prepared for · Investment committee"));
+assert(customText.includes("Prepared by · Finance team"));
+assert(!defaultText.includes("Third Floor <Review> & Plan"));
 const idsBefore = await reportIds();
-for (const [sections, charts] of [
-  ['["summary","bogus"]', "[]"],
-  ["[]", "[]"],
-  ['["summary","summary"]', "[]"],
-  ['["summary"]', '["pie"]'],
-  ["summary", "[]"],
+for (const fields of [
+  { sections: '["summary","bogus"]', charts: "[]" },
+  { sections: "[]", charts: "[]" },
+  { sections: '["summary","summary"]', charts: "[]" },
+  { sections: '["summary","audit"]', charts: '["pie"]' },
+  { sections: "summary", charts: "[]" },
+  { version: "3", preset: "standard" },
+  { version: "2", preset: "unknown" },
+  { version: "2", preset: "executive", preparedBy: "Finance\nteam" },
+  {
+    version: "2",
+    preset: "custom",
+    sections: '["summary","audit"]',
+    charts: "[]",
+    title: "x".repeat(121),
+  },
 ]) {
   const refused = await call(`/projects/${project}/runs/${run}/reports`, {
     method: "POST",
-    body: new URLSearchParams({ sections, charts }),
+    body: new URLSearchParams(fields),
   });
-  assert.equal(refused.status, 400, `${sections} ${charts}`);
+  assert.equal(refused.status, 400, JSON.stringify(fields));
 }
 assert.deepEqual(
   await reportIds(),
@@ -327,8 +348,23 @@ assert.deepEqual(
 const listed = await (
   await call(`/projects/${project}/report?run=${run}`)
 ).text();
+assert(listed.includes("Generate standard PDF"));
+assert(listed.includes("Customize report"));
+assert(listed.includes("Previous reports (1)"));
+assert(listed.includes("Assessment run"));
 assert(listed.includes("· 9 sections, 3 charts"), "Saved list lacks counts");
-assert(listed.includes("· 7 sections, 2 charts"));
+assert(listed.includes("· 8 sections, 2 charts"));
+assert.match(
+  listed,
+  /id="report-cover-title"[^>]*value="Third Floor &lt;Review&gt; &amp; Plan"/,
+);
+assert.match(
+  listed,
+  /id="report-cover-preparedFor"[^>]*value="Investment committee"/,
+);
+assert(!listed.includes("Third Floor <Review> & Plan"));
+const savedPage = await (await call(custom.headers.get("location"))).text();
+assert(savedPage.includes("Custom report PDF saved."));
 assert.deepEqual(
   Buffer.from(await (await call(reportPath)).arrayBuffer()),
   pdf,

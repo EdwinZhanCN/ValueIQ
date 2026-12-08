@@ -1,19 +1,42 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { ArrowDown, ArrowUp, Download, FileText } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  Download,
+  FileText,
+} from "lucide-react";
 import type { ResultOutput } from "../../../shared/output";
 import {
+  DEFAULT_LAYOUT,
+  MAX_REPORT_COVER_FIELD_LENGTH,
+  REPORT_COVER_FIELDS,
+  REPORT_PRESETS,
+  createReportLayout,
+  parseReportCover,
+  printableReportSections,
+  type ChartId,
+  type ReportCover,
+  type ReportLayout,
+  type ReportLayoutV2,
+  type ReportPresetId,
+} from "../../../shared/report-layout";
+import {
+  confidenceSummary,
   inputLabel,
   isSpecified,
+  paybackHeadline,
   plainLanguage,
 } from "../../lib/output-presentation";
 import { inputStepHref } from "../../lib/run-ui";
 import { cn } from "../../lib/utils";
 import {
-  DEFAULT_CHOICES,
   REPORT_CHARTS,
   REPORT_SECTIONS,
+  REQUIRED_REPORT_SECTIONS,
   choicesKey,
+  choicesFromLayout,
   useReportChoices,
   type SectionId,
 } from "./report-choices";
@@ -26,19 +49,20 @@ import {
   type OutputNavigation,
 } from "./result-views";
 import { labels, money, percent } from "./samples";
-import { normalizeLayout } from "../../../shared/report-layout";
 import "./output.css";
 
 type SavedReport = {
   id: string;
   createdAt: string;
+  preset: ReportPresetId;
+  layout: ReportLayout;
   sections: number;
   charts: number;
 };
 
 /** One line per section: what it holds, so a reader can decide to keep or drop it. */
 const SECTION_BLURB: Record<SectionId, string> = {
-  summary: "The headline NPV, ROI and payback, and a plain-language summary.",
+  summary: "Headline NPV, both ROI measures and payback.",
   results: "Benefits by driver, with the math behind each number.",
   charts: "The charts you pick below.",
   scenarios: "Conservative, expected and optimistic cases, and sensitivity.",
@@ -50,55 +74,103 @@ const SECTION_BLURB: Record<SectionId, string> = {
 };
 
 /** One-click starting points; the ticks below can still be changed by hand. */
-const PRESETS: { label: string; hint: string; sections: SectionId[] }[] = [
-  {
-    label: "Full business case",
-    hint: "Every section and chart",
-    sections: REPORT_SECTIONS.map((section) => section.id),
+const PRESET_DETAILS = {
+  standard: {
+    label: "Standard report",
+    description: "All sections and three standard charts.",
   },
-  {
+  executive: {
     label: "Executive",
-    hint: "Decision summary, charts and risks",
-    sections: ["summary", "charts", "risks"],
+    description: "Decision summary, results, risks and measurement plan.",
   },
-  {
+  financial: {
     label: "Financial review",
-    hint: "Numbers, assumptions and the audit appendix",
-    sections: ["summary", "results", "scenarios", "assumptions", "audit"],
+    description: "Results, financial scenarios and assumptions.",
   },
-];
+} satisfies Record<
+  keyof typeof REPORT_PRESETS,
+  { label: string; description: string }
+>;
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 const sectionLabel = (id: SectionId) =>
   REPORT_SECTIONS.find((section) => section.id === id)!.label;
 
+const isRequired = (id: SectionId) =>
+  REQUIRED_REPORT_SECTIONS.some((section) => section === id);
+
+const reportDate = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
+
+const presetLabel = (preset: ReportPresetId) =>
+  preset === "custom" ? "Custom report" : PRESET_DETAILS[preset].label;
+
 /** One numbered section, titled as in the PDF. */
 function Section({
   id,
   number,
+  layer,
   children,
 }: {
   id: SectionId;
   number: number;
+  layer?: string;
   children: ReactNode;
 }) {
   const title = REPORT_SECTIONS.find((section) => section.id === id)!.pdfTitle;
   return (
-    <section
-      id={`report-${id}`}
-      className="flex scroll-mt-6 flex-col gap-3"
-      aria-labelledby={`report-${id}-title`}
-    >
-      <h3 id={`report-${id}-title`} className="text-[17px]">
-        <span className="mr-2 text-muted-foreground tabular-nums">
-          {String(number).padStart(2, "0")}
-        </span>
-        {title}
-      </h3>
-      {children}
-    </section>
+    <>
+      {layer && (
+        <p className="border-b pb-2 text-xs font-semibold tracking-[0.16em] text-primary uppercase">
+          {layer}
+        </p>
+      )}
+      <section
+        id={`report-${id}`}
+        className="flex scroll-mt-6 flex-col gap-3"
+        aria-labelledby={`report-${id}-title`}
+      >
+        <h3 id={`report-${id}-title`} className="text-[17px]">
+          <span className="mr-2 text-muted-foreground tabular-nums">
+            {String(number).padStart(2, "0")}
+          </span>
+          {title}
+        </h3>
+        {children}
+      </section>
+    </>
   );
+}
+
+const reportLayer = (id: SectionId) =>
+  id === "summary"
+    ? "Decision summary"
+    : id === "audit"
+      ? "Appendix"
+      : "Report details";
+
+function detailsToConfirm(output: ResultOutput) {
+  const fields = [
+    ["metric", "metric"],
+    ["baseline", "baseline"],
+    ["baseline_source", "baseline source"],
+    ["owner", "owner"],
+    ["frequency", "review frequency"],
+  ] as const;
+  const details = Object.entries(output.result.measurement_plan).flatMap(
+    ([key, plan]) => {
+      const missing = fields
+        .filter(([field]) => !isSpecified(plan[field]))
+        .map(([, label]) => label);
+      return missing.length
+        ? [`${labels[key] ?? key}: ${missing.join(", ")}`]
+        : [];
+    },
+  );
+  for (const driver of output.result.drivers)
+    if (!isSpecified(driver.measured_by))
+      details.push(`${driver.label}: measurement method`);
+  return details;
 }
 
 function Headline({ output }: { output: ResultOutput }) {
@@ -134,8 +206,8 @@ function Headline({ output }: { output: ResultOutput }) {
     ],
     [
       "Payback",
-      headline.payback.capacity_inclusive.text,
-      headline.payback.hard.text,
+      paybackHeadline(headline.payback.capacity_inclusive.text),
+      paybackHeadline(headline.payback.hard.text),
     ],
   ];
   return (
@@ -188,14 +260,17 @@ function Results({ output }: { output: ResultOutput }) {
           <thead>
             <tr>
               <th>Driver</th>
-              <th className="text-right">Haircut</th>
+              <th className="text-right">Evidence discount</th>
               <th className="text-right">Total</th>
               <th className="text-right">PV</th>
             </tr>
           </thead>
           <tbody>
             {drivers.map((driver) => (
-              <tr key={driver.id}>
+              <tr
+                key={driver.id}
+                className={cn(!driver.included && "text-muted-foreground")}
+              >
                 <td>
                   {driver.label}
                   {!driver.included && <small>excluded</small>}
@@ -364,19 +439,32 @@ function Preview({
   project,
   sections,
   charts,
+  cover,
 }: {
   output: ResultOutput;
   project: { name: string };
   sections: SectionId[];
-  charts: string[];
+  charts: ChartId[];
+  cover?: ReportCover;
 }) {
   const { result, meta } = output;
+  const confirm = detailsToConfirm(output);
   const render = (id: SectionId, index: number) => {
     const number = index + 1;
+    const layer =
+      index === 0 || reportLayer(sections[index - 1]!) !== reportLayer(id)
+        ? reportLayer(id)
+        : undefined;
     switch (id) {
       case "summary":
         return (
-          <Section key={id} id={id} number={number}>
+          <Section key={id} id={id} number={number} layer={layer}>
+            <p className="w-fit rounded-full bg-primary/10 px-3 py-1 text-sm font-medium text-primary">
+              {confidenceSummary(
+                result.confidence.project.confidence,
+                meta.tier_counts,
+              )}
+            </p>
             <Headline output={output} />
             <div className="rounded-xl bg-primary/10 p-4">
               <Narrative value={result.narrative.summary} />
@@ -389,42 +477,34 @@ function Preview({
         );
       case "results":
         return (
-          <Section key={id} id={id} number={number}>
+          <Section key={id} id={id} number={number} layer={layer}>
             <Results output={output} />
           </Section>
         );
       case "charts":
         return (
-          <Section key={id} id={id} number={number}>
-            {charts.length === 0 ? (
-              <p className="output-muted">
-                No charts were chosen for this report.
-              </p>
-            ) : (
-              REPORT_CHARTS.filter((chart) => charts.includes(chart.id)).map(
-                (chart) => (
-                  <ChartById key={chart.id} id={chart.id} output={output} />
-                ),
-              )
-            )}
+          <Section key={id} id={id} number={number} layer={layer}>
+            {charts.map((chart) => (
+              <ChartById key={chart} id={chart} output={output} />
+            ))}
           </Section>
         );
       case "scenarios":
         return (
-          <Section key={id} id={id} number={number}>
+          <Section key={id} id={id} number={number} layer={layer}>
             <Scenarios output={output} />
             <DiscountTable output={output} />
           </Section>
         );
       case "assumptions":
         return (
-          <Section key={id} id={id} number={number}>
+          <Section key={id} id={id} number={number} layer={layer}>
             <Assumptions output={output} />
           </Section>
         );
       case "unquantified":
         return (
-          <Section key={id} id={id} number={number}>
+          <Section key={id} id={id} number={number} layer={layer}>
             <div className="flex flex-wrap gap-2">
               {result.unquantified.map((item) => (
                 <span
@@ -445,7 +525,7 @@ function Preview({
         );
       case "risks":
         return (
-          <Section key={id} id={id} number={number}>
+          <Section key={id} id={id} number={number} layer={layer}>
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
                 <h4 className="text-sm font-medium">Doing nothing</h4>
@@ -468,7 +548,7 @@ function Preview({
         );
       case "measurement":
         return (
-          <Section key={id} id={id} number={number}>
+          <Section key={id} id={id} number={number} layer={layer}>
             <div className="output-table-wrap rounded-xl border">
               <table className="min-w-[28rem]">
                 <thead>
@@ -488,36 +568,18 @@ function Preview({
                             <small>{plan.metric}</small>
                           )}
                         </td>
-                        {[
-                          plan.metric,
-                          plan.baseline,
-                          plan.baseline_source,
-                          plan.owner,
-                          plan.frequency,
-                        ].every((value) => !isSpecified(value)) ? (
-                          <td colSpan={2} className="text-muted-foreground">
-                            Measurement details to confirm
-                          </td>
-                        ) : (
-                          <>
-                            <td>
-                              {isSpecified(plan.baseline)
-                                ? plan.baseline
-                                : "Baseline to confirm"}
-                              {isSpecified(plan.baseline_source) && (
-                                <small>{plan.baseline_source}</small>
-                              )}
-                            </td>
-                            <td>
-                              {isSpecified(plan.owner)
-                                ? plan.owner
-                                : "Owner to confirm"}
-                              {isSpecified(plan.frequency) && (
-                                <small>{plan.frequency}</small>
-                              )}
-                            </td>
-                          </>
-                        )}
+                        <td>
+                          {isSpecified(plan.baseline) ? plan.baseline : "—"}
+                          {isSpecified(plan.baseline_source) && (
+                            <small>{plan.baseline_source}</small>
+                          )}
+                        </td>
+                        <td>
+                          {isSpecified(plan.owner) ? plan.owner : "—"}
+                          {isSpecified(plan.frequency) && (
+                            <small>{plan.frequency}</small>
+                          )}
+                        </td>
                       </tr>
                     ),
                   )}
@@ -531,10 +593,9 @@ function Preview({
           (check) => check.passed,
         ).length;
         return (
-          <Section key={id} id={id} number={number}>
+          <Section key={id} id={id} number={number} layer={layer}>
             <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
               {[
-                ["Run", meta.run_id],
                 [
                   "Mode",
                   meta.mode === "stub" ? "STUB (sample data)" : meta.mode,
@@ -543,7 +604,7 @@ function Preview({
                   "Versions",
                   `contract ${meta.contract_version} · formula ${meta.formula_version} · settings ${meta.settings_version}`,
                 ],
-                ["Generated", meta.generated_at],
+                ["Assessment run", reportDate(meta.generated_at)],
                 [
                   "Integrity",
                   `${passed} / ${result.confidence.integrity.checks.length} checks passed`,
@@ -555,6 +616,20 @@ function Preview({
                 </div>
               ))}
             </dl>
+            <div className="rounded-xl border bg-muted/40 p-4 text-sm">
+              <h4 className="font-medium">Details to confirm</h4>
+              {confirm.length ? (
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
+                  {confirm.map((detail) => (
+                    <li key={detail}>{detail}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-1 text-muted-foreground">
+                  No missing measurement details were recorded for this run.
+                </p>
+              )}
+            </div>
           </Section>
         );
       }
@@ -566,8 +641,20 @@ function Preview({
       className="flex min-w-0 flex-[4_1_32rem] flex-col gap-7 rounded-2xl border bg-card p-5 sm:p-8"
     >
       <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h2 className="text-[22px]">{project.name}</h2>
+        <div className="flex min-w-0 flex-col gap-1 wrap-anywhere">
+          <h2 className="text-[22px]">{cover?.title ?? project.name}</h2>
+          {cover?.title && (
+            <p className="output-muted">Project · {project.name}</p>
+          )}
+          {REPORT_COVER_FIELDS.filter(
+            ({ id }) => id !== "title" && cover?.[id],
+          ).map(({ id, label }) => (
+            <p key={id} className="text-sm">
+              <span className="font-medium">{label}</span>
+              {" · "}
+              {cover?.[id]}
+            </p>
+          ))}
           <p className="output-muted">
             {meta.label} · {meta.currency} · {percent(meta.discount_rate_pct)}{" "}
             discount rate
@@ -575,25 +662,140 @@ function Preview({
         </div>
         <RunBadge meta={meta} />
       </header>
-      <p
-        data-testid="preview-note"
-        className="rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground"
-      >
-        Preview: this is what the PDF will contain. Use the choices on the left
-        to add or remove parts.
-      </p>
-      {sections.length === 0 ? (
-        <p className="output-muted">
-          Nothing is selected. Tick at least one section to build a PDF.
-        </p>
-      ) : (
-        sections.map(render)
-      )}
+      {sections.map(render)}
     </article>
   );
 }
 
-/** Report (mock 07): pick the structure and charts, then download the PDF. */
+function GenerateReport({
+  action,
+  layout,
+  pending,
+  busy,
+  onGenerate,
+  custom = false,
+  updateCopy = false,
+}: {
+  action: string;
+  layout: ReportLayoutV2;
+  pending: boolean;
+  busy: boolean;
+  onGenerate: () => void;
+  custom?: boolean;
+  updateCopy?: boolean;
+}) {
+  return (
+    <form method="post" action={action} onSubmit={onGenerate}>
+      <input type="hidden" name="version" value={layout.version} />
+      <input type="hidden" name="preset" value={layout.preset} />
+      {REPORT_COVER_FIELDS.filter(({ id }) => layout.cover?.[id]).map(
+        ({ id }) => (
+          <input key={id} type="hidden" name={id} value={layout.cover?.[id]} />
+        ),
+      )}
+      {layout.preset === "custom" && (
+        <>
+          <input
+            type="hidden"
+            name="sections"
+            value={JSON.stringify(layout.sections)}
+          />
+          <input
+            type="hidden"
+            name="charts"
+            value={JSON.stringify(layout.charts)}
+          />
+        </>
+      )}
+      <button
+        type="submit"
+        disabled={busy}
+        className={cn(
+          "inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg px-4 text-sm font-medium disabled:opacity-60 sm:w-auto",
+          custom || updateCopy
+            ? "border bg-background hover:bg-muted"
+            : "bg-primary text-primary-foreground hover:bg-primary/85",
+        )}
+      >
+        <FileText size={16} aria-hidden="true" />
+        {pending
+          ? "Generating…"
+          : custom
+            ? "Generate customized PDF"
+            : updateCopy
+              ? "Generate updated copy"
+              : "Generate standard PDF"}
+      </button>
+    </form>
+  );
+}
+
+function ReportDownload({
+  report,
+  action,
+  primary = false,
+}: {
+  report: SavedReport;
+  action: string;
+  primary?: boolean;
+}) {
+  return (
+    <a
+      href={`${action}/${report.id}`}
+      aria-label={`Download ${presetLabel(report.preset)} PDF saved ${reportDate(report.createdAt)}`}
+      className={cn(
+        "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-medium",
+        primary
+          ? "bg-primary text-primary-foreground hover:bg-primary/85"
+          : "border text-primary hover:bg-muted",
+      )}
+    >
+      <Download size={15} aria-hidden="true" />
+      {primary ? "Download standard PDF" : "Download PDF"}
+    </a>
+  );
+}
+
+function SavedPdf({
+  report,
+  action,
+  sourceDate,
+  reviewHref,
+  showDownload = true,
+}: {
+  report: SavedReport;
+  action: string;
+  sourceDate: string;
+  reviewHref: string;
+  showDownload?: boolean;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="min-w-0 space-y-0.5 text-sm">
+        <p className="font-medium">{presetLabel(report.preset)}</p>
+        <p className="text-muted-foreground">
+          Saved{" "}
+          <time dateTime={report.createdAt}>
+            {reportDate(report.createdAt)}
+          </time>
+          <span data-testid="report-counts">
+            {` · ${plural(report.sections, "section")}, ${plural(report.charts, "chart")}`}
+          </span>
+        </p>
+        <Link
+          to={reviewHref}
+          className="text-muted-foreground underline underline-offset-2 hover:text-foreground"
+        >
+          Assessment run ·{" "}
+          <time dateTime={sourceDate}>{reportDate(sourceDate)}</time>
+        </Link>
+      </div>
+      {showDownload && <ReportDownload report={report} action={action} />}
+    </div>
+  );
+}
+
+/** The standard PDF and optional custom layout for one pinned assessment. */
 export function ReportBuilder({
   output,
   project,
@@ -607,294 +809,424 @@ export function ReportBuilder({
 }) {
   const runId = output.meta.run_id;
   const base = `/projects/${project.id}`;
-  const reportAction = `${base}/runs/${runId}/reports`;
+  const action = `${base}/runs/${runId}/reports`;
   const navigation: OutputNavigation = {
     embedded: true,
     resultLink: (tab = "numbers", reference) =>
       `${base}/results?${new URLSearchParams({ run: runId, tab })}${reference ? `#${encodeURIComponent(reference)}` : ""}`,
     intakeLink: (input) => inputStepHref(project.id, input),
   };
-  const { choices, update, toggleChart } = useReportChoices(
+  const reviewHref = navigation.resultLink();
+  const [latest, ...previous] = reports;
+  const { choices, update, toggleChart, reset } = useReportChoices(
     choicesKey(project.id, runId),
+    latest,
   );
-  const [busy, setBusy] = useState(false);
-  // What the PDF will hold: the ticked sections in outline order, and the
-  // chosen charts only while the Charts section is in.
-  const layout = normalizeLayout({
-    sections: choices.sections
+  const [coverDraft, setCoverDraft] = useState<ReportCover>(() =>
+    latest?.layout.version === 2 ? (latest.layout.cover ?? {}) : {},
+  );
+  const [customizing, setCustomizing] = useState(false);
+  const [pending, setPending] = useState<"standard" | "custom" | null>(null);
+  const [moveStatus, setMoveStatus] = useState("");
+  const moveFocus = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) setPending(null);
+    };
+    window.addEventListener("pageshow", restore);
+    return () => window.removeEventListener("pageshow", restore);
+  }, []);
+  useEffect(() => {
+    moveFocus.current?.focus();
+    moveFocus.current = null;
+  }, [choices.sections]);
+
+  const cover = parseReportCover(coverDraft);
+  const layout = createReportLayout(
+    choices.sections
       .filter((section) => section.on)
       .map((section) => section.id),
-    charts: choices.charts,
-  });
+    choices.charts,
+    cover.ok ? cover.cover : undefined,
+  );
+  const sections = printableReportSections(layout);
+  const preview = customizing ? layout : DEFAULT_LAYOUT;
   const fresh = reports.find((report) => report.id === savedReport);
-  const move = (index: number, by: -1 | 1) =>
+  const standardPdf =
+    latest?.preset === "standard" &&
+    (latest.layout.version === 1 || !latest.layout.cover)
+      ? latest
+      : null;
+
+  const move = (id: SectionId, by: -1 | 1, button: HTMLButtonElement) => {
+    const position = sections.indexOf(id);
+    const target = sections[position + by];
+    if (position < 0 || !target) return;
+    moveFocus.current = button;
+    setMoveStatus(
+      `${sectionLabel(id)} moved to position ${position + by + 1} of ${sections.length}.`,
+    );
     update((current) => {
-      const sections = [...current.sections];
-      const target = index + by;
-      if (target < 0 || target >= sections.length) return current;
-      [sections[index], sections[target]] = [
-        sections[target]!,
-        sections[index]!,
-      ];
-      return { ...current, sections };
+      const reordered = [...current.sections];
+      const from = reordered.findIndex((section) => section.id === id);
+      const to = reordered.findIndex((section) => section.id === target);
+      [reordered[from], reordered[to]] = [reordered[to]!, reordered[from]!];
+      return { ...current, sections: reordered };
     });
-  const toggleSection = (id: SectionId) =>
+  };
+  const toggleSection = (id: SectionId) => {
+    if (isRequired(id)) return;
     update((current) => ({
       ...current,
       sections: current.sections.map((section) =>
         section.id === id ? { ...section, on: !section.on } : section,
       ),
     }));
+  };
+
   return (
     <OutputContext.Provider value={navigation}>
       <div className="output-root output-embedded">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card px-4 py-3.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <FileText size={18} aria-hidden="true" className="text-primary" />
-            <span className="font-semibold">{output.meta.label}</span>
-            <RunBadge meta={output.meta} />
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {fresh && (
-              <a
-                href={`${reportAction}/${fresh.id}`}
-                className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-primary/40 bg-primary/10 px-4 text-sm font-medium text-primary hover:bg-primary/15"
-              >
-                <Download size={15} aria-hidden="true" />
-                PDF ready · download
-              </a>
-            )}
-            {/* A plain document POST: the action saves the PDF to R2 and
-                redirects back here with ?report=<id>. */}
-            <form
-              method="post"
-              action={reportAction}
-              onSubmit={() => setBusy(true)}
-            >
-              <input
-                type="hidden"
-                name="sections"
-                value={JSON.stringify(layout.sections)}
-              />
-              <input
-                type="hidden"
-                name="charts"
-                value={JSON.stringify(layout.charts)}
-              />
-              <button
-                type="submit"
-                disabled={busy || layout.sections.length === 0}
-                className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/85 disabled:opacity-60"
-              >
-                <Download size={15} aria-hidden="true" />
-                {busy
-                  ? "Generating…"
-                  : fresh
-                    ? "Generate again"
-                    : "Download PDF"}
-              </button>
-            </form>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-start gap-6">
-          <div className="flex min-w-0 flex-[1_1_14rem] flex-col gap-6 lg:sticky lg:top-6">
-            <section
-              aria-label="Choose what goes in the PDF"
-              data-testid="report-choices"
-              className="flex flex-col gap-3 rounded-2xl border bg-card p-4"
-            >
-              <div className="flex flex-col gap-1">
-                <h2 className="text-base font-semibold">
-                  Choose what goes in your PDF
-                </h2>
-                <p className="text-sm text-muted-foreground">
-                  Tick a part to include it. Unticked parts are left out of the
-                  PDF. The preview on the right shows exactly what the PDF will
-                  hold, in this order.
-                </p>
+        <section
+          className="space-y-4 rounded-2xl border bg-card p-5 sm:p-6"
+          aria-labelledby="standard-report"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 id="standard-report">Standard report</h2>
+                {output.meta.mode === "stub" && <RunBadge meta={output.meta} />}
               </div>
+              <p className="text-sm text-muted-foreground">
+                All {DEFAULT_LAYOUT.sections.length} sections and{" "}
+                {DEFAULT_LAYOUT.charts.length} standard charts, including the
+                audit appendix.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {standardPdf && (
+                <ReportDownload report={standardPdf} action={action} primary />
+              )}
+              <GenerateReport
+                action={action}
+                layout={DEFAULT_LAYOUT}
+                pending={pending === "standard"}
+                busy={pending !== null}
+                onGenerate={() => setPending("standard")}
+                updateCopy={standardPdf !== null}
+              />
+            </div>
+          </div>
+          <p
+            role="status"
+            className={cn(
+              "text-sm font-medium text-primary",
+              !pending && !fresh && "sr-only",
+            )}
+          >
+            {pending
+              ? "Generating PDF…"
+              : fresh
+                ? `${presetLabel(fresh.preset)} PDF saved.`
+                : ""}
+          </p>
+          {latest && (
+            <div className="border-t pt-4">
+              <SavedPdf
+                report={latest}
+                action={action}
+                sourceDate={output.meta.generated_at}
+                reviewHref={reviewHref}
+                showDownload={standardPdf === null}
+              />
+            </div>
+          )}
+        </section>
+
+        <details
+          className="group rounded-2xl border bg-card"
+          onToggle={(event) => setCustomizing(event.currentTarget.open)}
+        >
+          <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 rounded-2xl px-5 py-4 font-semibold [&::-webkit-details-marker]:hidden">
+            Customize report
+            <ChevronDown
+              size={17}
+              aria-hidden="true"
+              className="shrink-0 text-muted-foreground group-open:rotate-180"
+            />
+          </summary>
+          <div
+            className="flex flex-col gap-4 border-t p-4 sm:p-5"
+            data-testid="report-choices"
+          >
+            <div
+              className="grid gap-2 sm:grid-cols-3"
+              role="group"
+              aria-label="Report presets"
+            >
+              {(
+                Object.keys(REPORT_PRESETS) as (keyof typeof REPORT_PRESETS)[]
+              ).map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={layout.preset === id}
+                  onClick={() => {
+                    setMoveStatus("");
+                    update(() => choicesFromLayout(REPORT_PRESETS[id]));
+                  }}
+                  className="flex min-w-0 flex-col gap-1 rounded-xl border p-3 text-left text-sm hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary/10"
+                >
+                  <span className="font-medium">
+                    {PRESET_DETAILS[id].label}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {PRESET_DETAILS[id].description}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <p
                 data-testid="report-summary"
                 aria-live="polite"
-                className="rounded-lg bg-muted px-3 py-2 text-sm font-medium"
+                className="text-sm font-medium"
               >
-                PDF will contain {plural(layout.sections.length, "section")}
-                {layout.sections.includes("charts")
-                  ? ` and ${plural(layout.charts.length, "chart")}`
-                  : ""}
-                .
+                {plural(sections.length, "section")} ·{" "}
+                {plural(layout.charts.length, "chart")} · audit appendix
+                included
               </p>
-              <div className="flex flex-col gap-1.5">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Start from a preset
-                </span>
-                <div className="flex flex-wrap gap-2 text-sm">
-                  {PRESETS.map((preset) => (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      title={preset.hint}
-                      className="rounded-md border px-2.5 py-1 hover:bg-muted"
-                      onClick={() =>
-                        update((current) => ({
-                          ...current,
-                          sections: current.sections.map((section) => ({
-                            ...section,
-                            on: preset.sections.includes(section.id),
-                          })),
-                        }))
-                      }
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    className="rounded-md border px-2.5 py-1 text-muted-foreground hover:bg-muted"
-                    onClick={() => update(() => DEFAULT_CHOICES)}
-                  >
-                    Reset
-                  </button>
-                </div>
-              </div>
-              <nav aria-label="Report outline" className="flex flex-col gap-1">
-                {choices.sections.map((section, index) => (
-                  <div key={section.id} className="flex flex-col">
-                    <div
+              <button
+                type="button"
+                className="min-h-10 rounded-lg px-2 text-sm text-primary hover:underline"
+                onClick={() => {
+                  setMoveStatus("");
+                  reset();
+                  setCoverDraft({});
+                }}
+              >
+                Reset to standard report
+              </button>
+            </div>
+            <fieldset className="space-y-2 rounded-xl border p-3 sm:p-4">
+              <legend className="px-1 text-sm font-medium">
+                Cover details (optional)
+              </legend>
+              <p
+                id="report-cover-help"
+                className="text-xs text-muted-foreground"
+              >
+                Use up to {MAX_REPORT_COVER_FIELD_LENGTH} characters per field.
+                A blank title uses the project name.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {REPORT_COVER_FIELDS.map(({ id, label }) => {
+                  const error =
+                    !cover.ok && cover.field === id ? cover.error : undefined;
+                  return (
+                    <label
+                      key={id}
                       className={cn(
-                        "flex items-start gap-1 rounded-lg border p-2 text-sm",
-                        section.on
-                          ? "border-primary/40 bg-primary/5"
-                          : "border-dashed text-muted-foreground",
+                        "flex min-w-0 flex-col gap-1 text-sm",
+                        id === "title" && "sm:col-span-2",
                       )}
                     >
+                      {label}
                       <input
-                        type="checkbox"
-                        checked={section.on}
-                        onChange={() => toggleSection(section.id)}
-                        aria-label={`Include ${sectionLabel(section.id)}`}
-                        className="mt-0.5 size-5 shrink-0 cursor-pointer accent-[var(--primary)]"
+                        id={`report-cover-${id}`}
+                        type="text"
+                        value={coverDraft[id] ?? ""}
+                        onChange={(event) => {
+                          const value = event.currentTarget.value;
+                          setCoverDraft((draft) => ({ ...draft, [id]: value }));
+                        }}
+                        aria-invalid={error ? true : undefined}
+                        aria-describedby={
+                          error
+                            ? `report-cover-${id}-error`
+                            : "report-cover-help"
+                        }
+                        className="min-h-10 rounded-lg border bg-background px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring aria-invalid:border-destructive"
                       />
-                      <div className="flex min-w-0 flex-1 flex-col px-1">
-                        <span className="flex flex-wrap items-center gap-2">
-                          {section.on ? (
-                            <a
-                              href={`#report-${section.id}`}
-                              className="font-medium hover:underline"
-                            >
-                              {sectionLabel(section.id)}
-                            </a>
-                          ) : (
-                            <span className="font-medium line-through">
-                              {sectionLabel(section.id)}
-                            </span>
-                          )}
-                          <span
-                            className={cn(
-                              "rounded-full px-2 py-0.5 text-[0.7rem] font-medium",
-                              section.on
-                                ? "bg-primary/15 text-primary"
-                                : "bg-muted text-muted-foreground",
+                      {error && (
+                        <span
+                          role="alert"
+                          id={`report-cover-${id}-error`}
+                          className="text-xs text-destructive"
+                        >
+                          {error}
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+            <div className="space-y-2">
+              <p className="text-sm text-muted-foreground">
+                Choose sections and charts, then use the arrows to set the PDF
+                order.
+              </p>
+              <p role="status" className="sr-only">
+                {moveStatus}
+              </p>
+              <nav aria-label="Report outline" className="space-y-2">
+                {choices.sections.map((section) => {
+                  const { id, on } = section;
+                  const label = sectionLabel(id);
+                  const position = sections.indexOf(id);
+                  const inPdf = position !== -1;
+                  return (
+                    <div key={id} className="rounded-lg border">
+                      <div className="flex min-h-11 items-center gap-2 p-2 sm:gap-3">
+                        <input
+                          type="checkbox"
+                          checked={on}
+                          disabled={isRequired(id)}
+                          aria-label={`Include ${label}`}
+                          className="size-5 shrink-0 accent-[var(--primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                          onChange={() => toggleSection(id)}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
+                            {inPdf ? (
+                              <a
+                                href={`#report-${id}`}
+                                className="font-medium hover:underline"
+                              >
+                                {label}
+                              </a>
+                            ) : (
+                              <span className="font-medium text-muted-foreground">
+                                {label}
+                              </span>
                             )}
-                          >
-                            {section.on ? "In the PDF" : "Left out"}
-                          </span>
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          {SECTION_BLURB[section.id]}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => move(index, -1)}
-                        disabled={index === 0}
-                        aria-label={`Move ${sectionLabel(section.id)} up`}
-                        className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-30"
-                      >
-                        <ArrowUp size={14} aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => move(index, 1)}
-                        disabled={index === choices.sections.length - 1}
-                        aria-label={`Move ${sectionLabel(section.id)} down`}
-                        className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-30"
-                      >
-                        <ArrowDown size={14} aria-hidden="true" />
-                      </button>
-                    </div>
-                    {section.id === "charts" && (
-                      <fieldset
-                        disabled={!section.on}
-                        className="ml-7 mt-1 flex flex-col gap-0.5 border-l pl-3 disabled:opacity-50"
-                      >
-                        <legend className="sr-only">Charts</legend>
-                        {REPORT_CHARTS.map((chart) => (
-                          <label
-                            key={chart.id}
-                            className="flex min-h-9 cursor-pointer items-center gap-2.5 rounded-lg px-2 text-sm hover:bg-muted"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={choices.charts.includes(chart.id)}
-                              onChange={() => toggleChart(chart.id)}
-                              className="size-4 accent-[var(--primary)]"
-                            />
-                            {chart.label}
-                          </label>
-                        ))}
-                        {!section.on && (
-                          <p className="px-2 text-xs text-muted-foreground">
-                            The Charts section is left out, so none of these
-                            charts will be in the PDF.
+                            <span className="text-xs text-muted-foreground">
+                              {isRequired(id)
+                                ? "Required"
+                                : inPdf
+                                  ? "In the PDF"
+                                  : "Left out"}
+                            </span>
+                          </div>
+                          <p className="text-xs text-muted-foreground">
+                            {SECTION_BLURB[id]}
                           </p>
-                        )}
-                      </fieldset>
-                    )}
-                  </div>
-                ))}
+                        </div>
+                        {inPdf &&
+                          ([-1, 1] as const).map((by) => {
+                            const direction = by === -1 ? "up" : "down";
+                            const Icon = by === -1 ? ArrowUp : ArrowDown;
+                            return (
+                              <button
+                                key={direction}
+                                type="button"
+                                aria-label={`Move ${label} ${direction}`}
+                                aria-disabled={!sections[position + by]}
+                                onClick={(event) =>
+                                  move(id, by, event.currentTarget)
+                                }
+                                className="flex size-9 shrink-0 items-center justify-center rounded-md border text-muted-foreground hover:bg-muted aria-disabled:opacity-40"
+                              >
+                                <Icon size={16} aria-hidden="true" />
+                              </button>
+                            );
+                          })}
+                      </div>
+                      {id === "charts" && on && (
+                        <fieldset className="mx-3 mb-3 grid gap-1 rounded-lg bg-muted/45 p-2 text-sm sm:grid-cols-2">
+                          <legend className="sr-only">Charts to include</legend>
+                          {REPORT_CHARTS.map((chart) => (
+                            <label
+                              key={chart.id}
+                              className="flex min-h-10 cursor-pointer items-center gap-2 rounded-md px-2 hover:bg-muted"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={choices.charts.includes(chart.id)}
+                                onChange={() => toggleChart(chart.id)}
+                                className="size-4 shrink-0 accent-[var(--primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                              />
+                              {chart.label}
+                            </label>
+                          ))}
+                          {!inPdf && (
+                            <p className="px-2 text-xs text-muted-foreground sm:col-span-2">
+                              Select a chart to include the Charts section.
+                            </p>
+                          )}
+                        </fieldset>
+                      )}
+                    </div>
+                  );
+                })}
               </nav>
-            </section>
-            {reports.length > 0 && (
-              <details className="text-sm">
-                <summary className="cursor-pointer px-1 text-muted-foreground">
-                  Saved PDFs ({reports.length})
-                </summary>
-                <ul className="mt-2 flex flex-col gap-1">
-                  {reports.map((report) => (
-                    <li key={report.id}>
-                      <a
-                        className="inline-flex items-center gap-1.5 px-1 text-primary hover:underline"
-                        href={`${reportAction}/${report.id}`}
-                      >
-                        <Download size={13} aria-hidden="true" />
-                        {report.createdAt.slice(0, 16).replace("T", " ")} UTC
-                      </a>
-                      <span
-                        className="ml-1 text-muted-foreground"
-                        data-testid="report-counts"
-                      >
-                        {`· ${plural(report.sections, "section")}, ${plural(report.charts, "chart")}`}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )}
-            <Link
-              to={navigation.resultLink()}
-              className="px-1 text-sm text-muted-foreground hover:text-foreground"
-            >
-              ← Back to review
-            </Link>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <GenerateReport
+                action={action}
+                layout={layout}
+                busy={pending !== null || !cover.ok}
+                pending={pending === "custom"}
+                onGenerate={() => setPending("custom")}
+                custom
+              />
+              <a
+                href="#report-preview"
+                className="rounded-sm text-sm text-primary hover:underline"
+              >
+                See preview
+              </a>
+            </div>
           </div>
-          <Preview
-            output={output}
-            project={project}
-            sections={layout.sections}
-            charts={layout.charts}
-          />
+        </details>
+
+        {previous.length > 0 && (
+          <details className="group rounded-2xl border bg-card">
+            <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 rounded-2xl px-5 py-4 font-semibold [&::-webkit-details-marker]:hidden">
+              {`Previous reports (${previous.length})`}
+              <ChevronDown
+                size={17}
+                aria-hidden="true"
+                className="shrink-0 text-muted-foreground group-open:rotate-180"
+              />
+            </summary>
+            <ul className="divide-y border-t px-5">
+              {previous.map((report) => (
+                <li key={report.id} className="py-4">
+                  <SavedPdf
+                    report={report}
+                    action={action}
+                    sourceDate={output.meta.generated_at}
+                    reviewHref={reviewHref}
+                  />
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="report-preview" className="scroll-mt-6">
+            {customizing
+              ? "Customized report preview"
+              : "Standard report preview"}
+          </h2>
+          <Link
+            to={reviewHref}
+            className="rounded-sm text-sm text-primary hover:underline"
+          >
+            ← Back to Review
+          </Link>
         </div>
+        <Preview
+          output={output}
+          project={project}
+          sections={printableReportSections(preview)}
+          charts={preview.charts}
+          cover={preview.cover}
+        />
       </div>
     </OutputContext.Provider>
   );
